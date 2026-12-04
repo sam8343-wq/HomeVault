@@ -1,0 +1,408 @@
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useColorScheme,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { HouseholdSwitcher } from '@/components/household-switcher';
+import { ThemedText } from '@/components/themed-text';
+import { ThemedView } from '@/components/themed-view';
+import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/providers/auth-provider';
+
+type Room = {
+  id: string;
+  name: string;
+  items: { count: number }[] | null;
+};
+
+type Category = {
+  id: string;
+  name: string;
+};
+
+export default function HomeScreen() {
+  const dark = useColorScheme() === 'dark';
+  const c = dark ? darkColors : lightColors;
+  const { currentHousehold } = useAuth();
+  const householdId = currentHousehold?.id;
+
+  const [rooms, setRooms] = useState<Room[]>([]);
+  const [roomsHouseholdId, setRoomsHouseholdId] = useState<string | null>(null);
+  const displayedRooms = roomsHouseholdId === householdId ? rooms : [];
+  const [categories, setCategories] = useState<Category[]>([]);
+  const displayedCategories = roomsHouseholdId === householdId ? categories : [];
+  const [error, setError] = useState<string | null>(null);
+  const [mode, setMode] = useState<'rooms' | 'addItem'>('rooms');
+  const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
+  const [activeRoomHouseholdId, setActiveRoomHouseholdId] = useState<string | null>(null);
+  const activeRoom = displayedRooms.find((room) => room.id === activeRoomId) ?? null;
+
+  const [newRoom, setNewRoom] = useState('');
+  const [savingRoom, setSavingRoom] = useState(false);
+  const [itemName, setItemName] = useState('');
+  const [itemCategoryId, setItemCategoryId] = useState('');
+  const [itemQty, setItemQty] = useState('1');
+  const [savingItem, setSavingItem] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const loadHouseholdData = useCallback(async () => {
+    if (!householdId) {
+      setRooms([]);
+      setRoomsHouseholdId(null);
+      setCategories([]);
+      return;
+    }
+
+    const [roomResult, categoryResult] = await Promise.all([
+      supabase
+        .from('rooms')
+        .select('id, name, items(count)')
+        .eq('household_id', householdId)
+        .order('name'),
+      supabase
+        .from('categories')
+        .select('id, name')
+        .eq('household_id', householdId)
+        .order('name'),
+    ]);
+
+    if (roomResult.error || categoryResult.error) {
+      setError(roomResult.error?.message ?? categoryResult.error?.message ?? 'Could not load household data.');
+      return;
+    }
+
+    setRooms((roomResult.data ?? []) as Room[]);
+    setCategories((categoryResult.data ?? []) as Category[]);
+    setRoomsHouseholdId(householdId);
+    setError(null);
+  }, [householdId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadHouseholdData();
+    }, [loadHouseholdData])
+  );
+
+  const addRoom = async () => {
+    const name = newRoom.trim();
+    if (!name || !householdId) return;
+    if (displayedRooms.some((room) => room.name.toLowerCase() === name.toLowerCase())) {
+      setError(`You already have a room called "${name}".`);
+      return;
+    }
+
+    setSavingRoom(true);
+    setError(null);
+    const { error: insertError } = await supabase
+      .from('rooms')
+      .insert({ name, household_id: householdId });
+    setSavingRoom(false);
+    if (insertError) {
+      setError(insertError.message);
+      return;
+    }
+    setNewRoom('');
+    await loadHouseholdData();
+  };
+
+  const openRoom = (room: Room) => {
+    setActiveRoomId(room.id);
+    setActiveRoomHouseholdId(householdId ?? null);
+    setItemName('');
+    setItemCategoryId(displayedCategories[0]?.id ?? '');
+    setItemQty('1');
+    setNotice(null);
+    setError(null);
+    setMode('addItem');
+  };
+
+  const closeRoom = () => {
+    setMode('rooms');
+    setActiveRoomId(null);
+    setActiveRoomHouseholdId(null);
+    setNotice(null);
+    setError(null);
+    void loadHouseholdData();
+  };
+
+  const addItem = async () => {
+    const name = itemName.trim();
+    if (!name || !activeRoom || !householdId) return;
+    if (!itemCategoryId) {
+      setError('Choose a category for this item.');
+      return;
+    }
+    const quantity = Number(itemQty);
+    if (!Number.isInteger(quantity) || quantity < 0) {
+      setError('Quantity must be a whole number of zero or more.');
+      return;
+    }
+
+    setSavingItem(true);
+    setError(null);
+    const { error: insertError } = await supabase.from('items').insert({
+      name,
+      category_id: itemCategoryId,
+      quantity,
+      room_id: activeRoom.id,
+      household_id: householdId,
+    });
+    setSavingItem(false);
+
+    if (insertError) {
+      setError(insertError.message);
+      setNotice(null);
+      return;
+    }
+    setNotice(`Added ${name} (qty ${quantity}) to ${activeRoom.name}.`);
+    setItemName('');
+    setItemCategoryId(displayedCategories[0]?.id ?? '');
+    setItemQty('1');
+    await loadHouseholdData();
+  };
+
+  const inputStyle = [
+    styles.input,
+    { color: c.text, borderColor: c.border, backgroundColor: c.field },
+  ];
+
+  return (
+    <ThemedView style={styles.container}>
+      <SafeAreaView style={styles.safeArea}>
+        <KeyboardAvoidingView
+          style={styles.flex}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <ScrollView
+            contentContainerStyle={styles.scroll}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <ThemedText type="title" style={styles.title}>
+              HomeVault
+            </ThemedText>
+            <ThemedText type="small" style={styles.subtitle}>
+              Add rooms, then record categorized items in them.
+            </ThemedText>
+            <HouseholdSwitcher colors={c} />
+
+            <ThemedView type="backgroundElement" style={styles.panel}>
+              {mode === 'rooms' || !activeRoom || activeRoomHouseholdId !== householdId ? (
+                <>
+                  <ThemedText style={styles.panelTitle}>Rooms</ThemedText>
+
+                  <View style={styles.inputRow}>
+                    <TextInput
+                      value={newRoom}
+                      onChangeText={setNewRoom}
+                      placeholder="New room, e.g. Kitchen"
+                      placeholderTextColor={c.muted}
+                      onSubmitEditing={addRoom}
+                      returnKeyType="done"
+                      maxLength={100}
+                      style={[inputStyle, styles.flex]}
+                    />
+                    <Pressable
+                      onPress={addRoom}
+                      disabled={savingRoom || !newRoom.trim() || !householdId}
+                      style={[
+                        styles.button,
+                        {
+                          backgroundColor: c.accent,
+                          opacity: savingRoom || !newRoom.trim() || !householdId ? 0.5 : 1,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.buttonText, { color: c.onAccent }]}>Add room</Text>
+                    </Pressable>
+                  </View>
+
+                  {error && <Text style={[styles.error, { color: c.error }]}>{error}</Text>}
+
+                  {displayedRooms.length === 0 ? (
+                    <ThemedText type="small" style={styles.empty}>
+                      No rooms yet. Add the first room for this household.
+                    </ThemedText>
+                  ) : (
+                    displayedRooms.map((room) => {
+                      const count = room.items?.[0]?.count ?? 0;
+                      return (
+                        <Pressable
+                          key={room.id}
+                          onPress={() => openRoom(room)}
+                          accessibilityRole="button"
+                          style={({ pressed }) => [
+                            styles.roomRow,
+                            {
+                              backgroundColor: c.field,
+                              borderColor: c.border,
+                              opacity: pressed ? 0.7 : 1,
+                            },
+                          ]}
+                        >
+                          <View style={styles.flex}>
+                            <Text style={[styles.roomName, { color: c.text }]}>{room.name}</Text>
+                            <Text style={[styles.roomMeta, { color: c.muted }]}>
+                              {count} {count === 1 ? 'item' : 'items'}
+                            </Text>
+                          </View>
+                          <Text style={[styles.chevron, { color: c.muted }]}>›</Text>
+                        </Pressable>
+                      );
+                    })
+                  )}
+                </>
+              ) : (
+                <>
+                  <Pressable onPress={closeRoom} hitSlop={8}>
+                    <Text style={[styles.back, { color: c.accent }]}>‹ Back to rooms</Text>
+                  </Pressable>
+
+                  <ThemedText style={styles.panelTitle}>Add item to {activeRoom?.name}</ThemedText>
+
+                  <TextInput
+                    value={itemName}
+                    onChangeText={setItemName}
+                    placeholder="Item name"
+                    placeholderTextColor={c.muted}
+                    maxLength={200}
+                    style={inputStyle}
+                  />
+
+                  <Text style={[styles.fieldLabel, { color: c.text }]}>Category</Text>
+                  {displayedCategories.length === 0 ? (
+                    <Text style={[styles.roomMeta, { color: c.muted }]}>No categories are available.</Text>
+                  ) : (
+                    <View style={styles.categoryRow}>
+                      {displayedCategories.map((category) => {
+                        const selected = itemCategoryId === category.id;
+                        return (
+                          <Pressable
+                            key={category.id}
+                            onPress={() => setItemCategoryId(category.id)}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected }}
+                            style={[
+                              styles.categoryChip,
+                              {
+                                backgroundColor: selected ? c.accent : c.field,
+                                borderColor: selected ? c.accent : c.border,
+                              },
+                            ]}
+                          >
+                            <Text style={{ color: selected ? c.onAccent : c.text }}>{category.name}</Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  )}
+
+                  <TextInput
+                    value={itemQty}
+                    onChangeText={setItemQty}
+                    placeholder="Quantity"
+                    placeholderTextColor={c.muted}
+                    keyboardType="number-pad"
+                    style={inputStyle}
+                  />
+
+                  <Pressable
+                    onPress={addItem}
+                    disabled={savingItem || !itemName.trim() || !itemCategoryId}
+                    style={[
+                      styles.button,
+                      styles.fullButton,
+                      {
+                        backgroundColor: c.accent,
+                        opacity: savingItem || !itemName.trim() || !itemCategoryId ? 0.5 : 1,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.buttonText, { color: c.onAccent }]}>
+                      {savingItem ? 'Saving…' : 'Add item'}
+                    </Text>
+                  </Pressable>
+
+                  {notice && <Text style={[styles.notice, { color: c.success }]}>{notice}</Text>}
+                  {error && <Text style={[styles.error, { color: c.error }]}>{error}</Text>}
+                </>
+              )}
+            </ThemedView>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </ThemedView>
+  );
+}
+
+const lightColors = {
+  field: '#ffffff',
+  border: '#d9dce1',
+  text: '#15181d',
+  muted: '#6b7280',
+  accent: '#1f4fd8',
+  onAccent: '#ffffff',
+  error: '#b42318',
+  success: '#127a3f',
+};
+
+const darkColors = {
+  field: '#101216',
+  border: '#2c3038',
+  text: '#f2f3f5',
+  muted: '#9aa1ad',
+  accent: '#6d93ff',
+  onAccent: '#0b1020',
+  error: '#ff8a80',
+  success: '#6ee7a0',
+};
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  container: { flex: 1, justifyContent: 'center', flexDirection: 'row' },
+  safeArea: {
+    flex: 1,
+    paddingHorizontal: Spacing.four,
+    paddingBottom: BottomTabInset + Spacing.three,
+    maxWidth: MaxContentWidth,
+  },
+  scroll: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 16,
+  },
+  title: { textAlign: 'center' },
+  subtitle: { textAlign: 'center', marginBottom: 4 },
+  panel: { alignSelf: 'stretch', borderRadius: Spacing.four, padding: Spacing.three, gap: 12 },
+  panelTitle: { fontSize: 20, fontWeight: '700' },
+  inputRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
+  button: { borderRadius: 10, paddingHorizontal: 16, paddingVertical: 11, alignItems: 'center' },
+  fullButton: { alignSelf: 'stretch' },
+  buttonText: { fontSize: 16, fontWeight: '600' },
+  roomRow: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12 },
+  roomName: { fontSize: 16, fontWeight: '600' },
+  roomMeta: { fontSize: 13, marginTop: 2 },
+  chevron: { fontSize: 26, marginLeft: 8 },
+  back: { fontSize: 16, fontWeight: '600' },
+  empty: { textAlign: 'center', paddingVertical: 12 },
+  error: { fontSize: 14 },
+  notice: { fontSize: 14, fontWeight: '600' },
+  fieldLabel: { fontSize: 14, fontWeight: '600' },
+  categoryRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  categoryChip: { paddingHorizontal: 12, paddingVertical: 8, borderWidth: 1, borderRadius: 999 },
+});
+
