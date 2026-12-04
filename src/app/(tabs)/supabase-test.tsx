@@ -8,7 +8,7 @@ import {
     View,
 } from 'react-native';
 
-import { supabase } from '../lib/supabase';
+import { supabase } from '../../lib/supabase';
 
 export default function SupabaseTestScreen() {
     const [status, setStatus] = useState('Connecting to Supabase...');
@@ -30,7 +30,7 @@ export default function SupabaseTestScreen() {
 
             try {
                 const request = supabase
-                    .from('homes')
+                    .from('households')
                     .select('id')
                     .limit(1);
 
@@ -123,3 +123,5 @@ const styles = StyleSheet.create({
         marginTop: 20,
     },
 });
+
+
