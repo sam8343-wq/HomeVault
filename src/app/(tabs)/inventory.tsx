@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -18,8 +18,6 @@ import { fetchHouseholdInventory } from '@/lib/household-inventory';
 import { useAuth } from '@/providers/auth-provider';
 import { useFocusEffect } from 'expo-router';
 import Fuse from 'fuse.js';
-import { useCallback } from 'react';
-
 
 type EmbeddedName = { name: string } | { name: string }[] | null;
 
