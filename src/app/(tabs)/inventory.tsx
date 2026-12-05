@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -16,7 +16,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { HouseholdSwitcher } from '@/components/household-switcher';
 import { fetchHouseholdInventory } from '@/lib/household-inventory';
 import { useAuth } from '@/providers/auth-provider';
+import { useFocusEffect } from 'expo-router';
 import Fuse from 'fuse.js';
+import { useCallback } from 'react';
+
 
 type EmbeddedName = { name: string } | { name: string }[] | null;
 
@@ -58,7 +61,8 @@ export default function InventoryScreen() {
   const [sortKey, setSortKey] = useState<SortKey>('name');
   const [ascending, setAscending] = useState(true);
 
-  useEffect(() => {
+  useFocusEffect(
+  useCallback(() => {
     if (!householdId) return;
     let active = true;
 
@@ -73,7 +77,8 @@ export default function InventoryScreen() {
     return () => {
       active = false;
     };
-  }, [householdId]);
+  }, [householdId])
+);
 
   const onRefresh = async () => {
     if (!householdId) return;
@@ -307,9 +312,3 @@ const styles = StyleSheet.create({
   empty: { textAlign: 'center', marginTop: 40, fontSize: 15 },
   error: { marginBottom: 8 },
 });
-
-
-
-
-
-
