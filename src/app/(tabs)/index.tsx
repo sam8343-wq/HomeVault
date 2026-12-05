@@ -14,9 +14,11 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { HouseholdSwitcher } from '@/components/household-switcher';
+import { ItemPhotoField } from '@/components/item-photo-field';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { deleteItemPhoto, uploadItemPhoto } from '@/lib/item-photos';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/providers/auth-provider';
 
@@ -53,6 +55,7 @@ export default function HomeScreen() {
   const [itemName, setItemName] = useState('');
   const [itemCategoryId, setItemCategoryId] = useState('');
   const [itemQty, setItemQty] = useState('1');
+  const [itemPhotoUri, setItemPhotoUri] = useState<string | null>(null);
   const [savingItem, setSavingItem] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -124,6 +127,7 @@ export default function HomeScreen() {
     setItemQty('1');
     setNotice(null);
     setError(null);
+    setItemPhotoUri(null);
     setMode('addItem');
   };
 
@@ -133,6 +137,7 @@ export default function HomeScreen() {
     setActiveRoomHouseholdId(null);
     setNotice(null);
     setError(null);
+    setItemPhotoUri(null);
     void loadHouseholdData();
   };
 
@@ -148,23 +153,39 @@ export default function HomeScreen() {
       setError('Quantity must be a whole number of zero or more.');
       return;
     }
-
     setSavingItem(true);
     setError(null);
+     let photoPath: string | null = null;
+    if (itemPhotoUri) {
+      try {
+        photoPath = await uploadItemPhoto(householdId, itemPhotoUri);
+      } catch (uploadError) {
+        setSavingItem(false);
+        setNotice(null);
+        setError(
+          uploadError instanceof Error
+            ? `Could not upload the photo: ${uploadError.message}`
+            : 'Could not upload the photo.'
+        );
+        return;
+      }
+    }
     const { error: insertError } = await supabase.from('items').insert({
       name,
       category_id: itemCategoryId,
       quantity,
       room_id: activeRoom.id,
       household_id: householdId,
+      photo_path: photoPath,
     });
     setSavingItem(false);
 
-    if (insertError) {
-      setError(insertError.message);
-      setNotice(null);
-      return;
-    }
+  if (insertError) {
+    if (photoPath) void deleteItemPhoto(photoPath);
+    setError(insertError.message);
+    setNotice(null);
+    return;
+  }
     setNotice(`Added ${name} (qty ${quantity}) to ${activeRoom.name}.`);
     setItemName('');
     setItemCategoryId(displayedCategories[0]?.id ?? '');
@@ -316,7 +337,8 @@ export default function HomeScreen() {
                     keyboardType="number-pad"
                     style={inputStyle}
                   />
-
+                  <Text style={[styles.fieldLabel, { color: c.text }]}>Photo (optional)</Text>
+                  <ItemPhotoField uri={itemPhotoUri} onChange={setItemPhotoUri} colors={c} />
                   <Pressable
                     onPress={addItem}
                     disabled={savingItem || !itemName.trim() || !itemCategoryId}

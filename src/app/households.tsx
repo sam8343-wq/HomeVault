@@ -38,10 +38,10 @@ export default function HouseholdsScreen() {
 
   if (!authLoading && !session) return <Redirect href="/sign-in" />;
 
-  const openHousehold = (householdId: string) => {
-    selectHousehold(householdId);
-    router.replace('/(tabs)');
-  };
+  //const openHousehold = (householdId: string) => {
+    //selectHousehold(householdId);
+    //router.replace('/(tabs)');
+ // };
 
   const createHousehold = async () => {
     const householdName = name.trim();
@@ -142,14 +142,6 @@ export default function HouseholdsScreen() {
                       Invite code: {household.join_code}
                     </Text>
                   </View>
-                  <Pressable
-                    onPress={() => openHousehold(household.id)}
-                    style={[styles.smallButton, { backgroundColor: active ? c.field : c.accent, borderColor: c.accent }]}
-                  >
-                    <Text style={{ color: active ? c.accent : c.onAccent, fontWeight: '700' }}>
-                      {active ? 'Open' : 'Switch'}
-                    </Text>
-                  </Pressable>
                 </View>
               );
             })}

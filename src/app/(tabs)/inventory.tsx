@@ -17,6 +17,7 @@ import { HouseholdSwitcher } from '@/components/household-switcher';
 import { fetchHouseholdInventory } from '@/lib/household-inventory';
 import { useAuth } from '@/providers/auth-provider';
 
+
 type EmbeddedName = { name: string } | { name: string }[] | null;
 
 type Item = {
