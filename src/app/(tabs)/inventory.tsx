@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -18,7 +18,7 @@ import { ItemDetailModal, type ItemSummary } from '@/components/item-detail-moda
 import { fetchHouseholdInventory } from '@/lib/household-inventory';
 import { useAuth } from '@/providers/auth-provider';
 import { useFocusEffect } from 'expo-router';
-import { useCallback } from 'react';
+import Fuse from 'fuse.js';
 
 type EmbeddedName = { name: string } | { name: string }[] | null;
 
@@ -103,12 +103,43 @@ export default function InventoryScreen() {
   const loading = Boolean(householdId) && loadedForHouseholdId !== householdId;
   const selectedCategory = householdCategories.some((option) => option.name === category) ? category : null;
 
+  const searchableItems = useMemo(
+    () =>
+      householdItems.map((item) => ({
+        item,
+        name: item.name,
+        categoryName: relationName(item.category) ?? '',
+        roomName: relationName(item.room) ?? '',
+      })),
+    [householdItems]
+  );
+
+  const fuse = useMemo(
+    () =>
+      new Fuse(searchableItems, {
+        keys: [
+          { name: 'name', weight: 3 },
+          { name: 'categoryName', weight: 2 },
+          { name: 'roomName', weight: 1 },
+        ],
+        threshold: 0.35,
+        ignoreLocation: true,
+        minMatchCharLength: 2,
+        useTokenSearch: true,
+      }),
+    [searchableItems]
+  );
+
   const visible = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const filtered = householdItems.filter(
+        const q = search.trim();
+    const searchMatches = q
+      ? fuse.search(q).map(({ item }) => item.item)
+      : householdItems;
+
+    const filtered = searchMatches.filter(
       (item) =>
-        (!selectedCategory || relationName(item.category) === selectedCategory) &&
-        (!q || item.name.toLowerCase().includes(q))
+        !selectedCategory ||
+        relationName(item.category) === selectedCategory
     );
 
     return filtered.sort((a, b) => {
@@ -155,7 +186,7 @@ export default function InventoryScreen() {
       <TextInput
         value={search}
         onChangeText={setSearch}
-        placeholder="Search by name"
+        placeholder="Search items, categories, or rooms"
         placeholderTextColor={c.muted}
         autoCorrect={false}
         clearButtonMode="while-editing"
