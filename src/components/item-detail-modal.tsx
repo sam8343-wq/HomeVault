@@ -1,7 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { CameraView } from 'expo-camera';
 
+import {
+  getItemAttachmentUrl,
+  listItemAttachments,
+  uploadItemAttachment,
+  type ItemAttachment,
+} from '@/lib/item-attachments';
 import { getItemPhotoUrl } from '@/lib/item-photos';
 import { supabase } from '@/lib/supabase';
 
@@ -32,22 +39,34 @@ type Props = {
   colors: Colors;
 };
 
-type ItemRow = Record<string, unknown> & { id: string; photo_path?: string | null };
+type ItemRow = Record<string, unknown> & {
+  id: string;
+  household_id: string;
+  photo_path?: string | null;
+};
 
 export function ItemDetailModal({ item, visible, onClose, colors }: Props) {
   const itemId = item?.id;
   const [row, setRow] = useState<ItemRow | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [photoFailed, setPhotoFailed] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<{ itemId: string; message: string } | null>(null);
+  const [attachmentsVersion, setAttachmentsVersion] = useState(0);
+  const [attachmentState, setAttachmentState] = useState<{
+    key: string;
+    attachments: ItemAttachment[];
+    error: string | null;
+  } | null>(null);
+  const [attachmentBusy, setAttachmentBusy] = useState(false);
+  const [attachmentMessage, setAttachmentMessage] = useState<{
+    kind: 'error' | 'success' | 'info';
+    text: string;
+  } | null>(null);
 
   // Load the full item row (every column) and a fresh photo link each time the sheet opens.
   useEffect(() => {
     if (!visible || !itemId) return;
     let active = true;
-    setLoading(true);
-    setError(null);
 
     const load = async () => {
       const { data, error: fetchError } = await supabase
@@ -58,16 +77,15 @@ export function ItemDetailModal({ item, visible, onClose, colors }: Props) {
       if (!active) return;
 
       if (fetchError) {
-        setError(fetchError.message);
-        setLoading(false);
+        setLoadError({ itemId, message: fetchError.message });
         return;
       }
       if (!data) {
-        setError('This item no longer exists.');
-        setLoading(false);
+        setLoadError({ itemId, message: 'This item no longer exists.' });
         return;
       }
 
+      setLoadError(null);
       setRow(data);
       setPhotoFailed(false);
       if (data.photo_path) {
@@ -77,7 +95,6 @@ export function ItemDetailModal({ item, visible, onClose, colors }: Props) {
       } else {
         setPhotoUrl(null);
       }
-      setLoading(false);
     };
 
     void load();
@@ -87,6 +104,106 @@ export function ItemDetailModal({ item, visible, onClose, colors }: Props) {
   }, [visible, itemId]);
 
   const detail = row && row.id === itemId ? row : null;
+  const householdId = detail?.household_id;
+  const error = loadError && loadError.itemId === itemId ? loadError.message : null;
+  const detailsLoading = Boolean(visible && itemId && !detail && !error);
+  const attachmentLoadKey = `${itemId ?? ''}:${attachmentsVersion}`;
+
+  useEffect(() => {
+    if (!visible || !itemId || !householdId) return;
+    let active = true;
+
+    void listItemAttachments(itemId, householdId)
+      .then((attachments) => {
+        if (active) setAttachmentState({ key: attachmentLoadKey, attachments, error: null });
+      })
+      .catch((loadError: unknown) => {
+        if (active) {
+          setAttachmentState({
+            key: attachmentLoadKey,
+            attachments: [],
+            error: loadError instanceof Error ? loadError.message : 'Could not load attachments.',
+          });
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [visible, itemId, householdId, attachmentLoadKey]);
+
+  const attachments = attachmentState?.key === attachmentLoadKey ? attachmentState.attachments : [];
+  const attachmentError = attachmentState?.key === attachmentLoadKey ? attachmentState.error : null;
+  const attachmentsLoading = Boolean(visible && itemId && attachmentState?.key !== attachmentLoadKey);
+
+  const scanReceipt = async () => {
+    if (Platform.OS === 'web') {
+      setAttachmentMessage({ kind: 'info', text: 'Receipt scanning is available in the Android and iOS app.' });
+      return;
+    }
+    if (!itemId || !householdId || attachmentBusy) return;
+
+    setAttachmentBusy(true);
+    setAttachmentMessage(null);
+    try {
+      const result = await CameraView.scanDocumentAsync({ requestPdf: true });
+      if (!result) {
+        setAttachmentMessage({ kind: 'info', text: 'No scan was returned. It may have been cancelled or is unavailable on this device.' });
+        return;
+      }
+
+      const timestamp = new Date().toISOString().slice(0, 10);
+      const files = result.pdfUri
+        ? [{ uri: result.pdfUri, fileName: `receipt-${timestamp}.pdf`, contentType: 'application/pdf' as const }]
+        : result.pages.map((uri, index) => ({
+            uri,
+            fileName: `receipt-${timestamp}-page-${index + 1}.jpg`,
+            contentType: 'image/jpeg' as const,
+          }));
+
+      if (files.length === 0) {
+        setAttachmentMessage({ kind: 'info', text: 'The scanner did not return a page. Try scanning again.' });
+        return;
+      }
+
+      for (const file of files) {
+        await uploadItemAttachment({
+          itemId,
+          householdId,
+          uri: file.uri,
+          fileName: file.fileName,
+          contentType: file.contentType,
+        });
+      }
+
+      setAttachmentsVersion((version) => version + 1);
+      setAttachmentMessage({
+        kind: 'success',
+        text: files.length === 1 ? 'Receipt attached.' : `Attached ${files.length} receipt pages.`,
+      });
+    } catch (scanError) {
+      setAttachmentsVersion((version) => version + 1);
+      setAttachmentMessage({
+        kind: 'error',
+        text: scanError instanceof Error ? `Could not attach the receipt: ${scanError.message}` : 'Could not attach the receipt.',
+      });
+    } finally {
+      setAttachmentBusy(false);
+    }
+  };
+
+  const openAttachment = async (attachment: ItemAttachment) => {
+    setAttachmentMessage(null);
+    try {
+      const url = await getItemAttachmentUrl(attachment.storage_path);
+      await Linking.openURL(url);
+    } catch (openError) {
+      setAttachmentMessage({
+        kind: 'error',
+        text: openError instanceof Error ? `Could not open the attachment: ${openError.message}` : 'Could not open the attachment.',
+      });
+    }
+  };
 
   const rows: { label: string; value: string }[] = item
     ? [
@@ -99,7 +216,7 @@ export function ItemDetailModal({ item, visible, onClose, colors }: Props) {
     : [];
 
   let photoContent: ReactNode;
-  if (loading && !detail) {
+  if (detailsLoading) {
     photoContent = <ActivityIndicator />;
   } else if (error) {
     photoContent = (
@@ -156,6 +273,56 @@ export function ItemDetailModal({ item, visible, onClose, colors }: Props) {
                   <Text style={[styles.detailValue, { color: colors.text }]}>{entry.value}</Text>
                 </View>
               ))}
+            </View>
+
+            <View style={[styles.attachmentSection, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <View style={styles.attachmentHeader}>
+                <Text style={[styles.sectionTitle, { color: colors.text }]}>Receipts & attachments</Text>
+                {Platform.OS === 'web' ? null : (
+                  <Pressable
+                    onPress={() => void scanReceipt()}
+                    disabled={attachmentBusy || !detail}
+                    accessibilityRole="button"
+                    style={[styles.actionButton, { backgroundColor: colors.accent, opacity: attachmentBusy || !detail ? 0.55 : 1 }]}
+                  >
+                    <Text style={styles.actionButtonText}>{attachmentBusy ? 'Scanning…' : 'Scan receipt'}</Text>
+                  </Pressable>
+                )}
+              </View>
+
+              {Platform.OS === 'web' ? (
+                <Text style={[styles.attachmentMessage, { color: colors.muted }]}>Receipt scanning is available in the Android and iOS app.</Text>
+              ) : null}
+              {attachmentsLoading ? (
+                <ActivityIndicator color={colors.accent} />
+              ) : attachmentError ? (
+                <Text style={[styles.attachmentMessage, { color: colors.error }]}>Could not load attachments: {attachmentError}</Text>
+              ) : attachments.length === 0 ? (
+                <Text style={[styles.attachmentMessage, { color: colors.muted }]}>No receipts or attachments yet.</Text>
+              ) : (
+                attachments.map((attachment) => (
+                  <View key={attachment.id} style={[styles.attachmentRow, { borderColor: colors.border }]}>
+                    <View style={styles.attachmentInfo}>
+                      <Text style={[styles.attachmentName, { color: colors.text }]} numberOfLines={2}>{attachment.file_name}</Text>
+                      <Text style={[styles.attachmentMessage, { color: colors.muted }]}>
+                        {attachment.content_type === 'application/pdf' ? 'PDF' : 'Image'} · {formatDate(attachment.created_at)}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() => void openAttachment(attachment)}
+                      accessibilityRole="button"
+                      style={[styles.actionButton, { backgroundColor: colors.accent }]}
+                    >
+                      <Text style={styles.actionButtonText}>Open</Text>
+                    </Pressable>
+                  </View>
+                ))
+              )}
+              {attachmentMessage ? (
+                <Text style={[styles.attachmentMessage, { color: attachmentMessage.kind === 'error' ? colors.error : attachmentMessage.kind === 'success' ? colors.accent : colors.muted }]}>
+                  {attachmentMessage.text}
+                </Text>
+              ) : null}
             </View>
           </ScrollView>
         </SafeAreaView>
@@ -238,4 +405,13 @@ const styles = StyleSheet.create({
   detailRow: { paddingHorizontal: 14, paddingVertical: 12, gap: 2 },
   detailLabel: { fontSize: 13 },
   detailValue: { fontSize: 16, fontWeight: '600' },
+  attachmentSection: { borderWidth: 1, borderRadius: 12, padding: 14, gap: 12 },
+  attachmentHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
+  sectionTitle: { fontSize: 18, fontWeight: '700', flex: 1 },
+  attachmentRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10 },
+  attachmentInfo: { flex: 1, gap: 3 },
+  attachmentName: { fontSize: 15, fontWeight: '600' },
+  attachmentMessage: { fontSize: 13 },
+  actionButton: { borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9, alignItems: 'center' },
+  actionButtonText: { color: '#ffffff', fontWeight: '600' },
 });

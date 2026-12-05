@@ -23,6 +23,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { deleteItemAttachmentFiles } from '@/lib/item-attachments';
 import { deleteItemPhoto } from '@/lib/item-photos';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/providers/auth-provider';
@@ -229,6 +230,24 @@ export default function SettingsScreen() {
       setDeleting(false);
       setDataMessage({ kind: 'error', text });
     };
+
+    const attachmentResult = await supabase
+      .from('item_attachments')
+      .select('storage_path')
+      .eq('household_id', householdId);
+    if (attachmentResult.error) {
+      return stop(`Could not prepare receipt cleanup: ${attachmentResult.error.message}`);
+    }
+
+    try {
+      await deleteItemAttachmentFiles((attachmentResult.data ?? []).map((row) => row.storage_path));
+    } catch (cleanupError) {
+      return stop(
+        cleanupError instanceof Error
+          ? `Could not remove receipt attachments: ${cleanupError.message}`
+          : 'Could not remove receipt attachments.'
+      );
+    }
 
     const itemResult = await supabase
       .from('items')

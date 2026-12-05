@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { BarcodeScannerModal } from '@/components/barcode-scanner-modal';
 import { HouseholdSwitcher } from '@/components/household-switcher';
 import { ItemPhotoField } from '@/components/item-photo-field';
 import { ThemedText } from '@/components/themed-text';
@@ -55,6 +56,9 @@ export default function HomeScreen() {
   const [itemName, setItemName] = useState('');
   const [itemCategoryId, setItemCategoryId] = useState('');
   const [itemQty, setItemQty] = useState('1');
+  const [itemBarcode, setItemBarcode] = useState('');
+  const [itemBarcodeFormat, setItemBarcodeFormat] = useState('');
+  const [barcodeScanVisible, setBarcodeScanVisible] = useState(false);
   const [itemPhotoUri, setItemPhotoUri] = useState<string | null>(null);
   const [savingItem, setSavingItem] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -125,8 +129,12 @@ export default function HomeScreen() {
     setItemName('');
     setItemCategoryId(displayedCategories[0]?.id ?? '');
     setItemQty('1');
+    setItemBarcode('');
+    setItemBarcodeFormat('');
     setNotice(null);
     setError(null);
+    setItemBarcode('');
+    setItemBarcodeFormat('');
     setItemPhotoUri(null);
     setMode('addItem');
   };
@@ -177,6 +185,8 @@ export default function HomeScreen() {
       room_id: activeRoom.id,
       household_id: householdId,
       photo_path: photoPath,
+      barcode_value: itemBarcode.trim() || null,
+      barcode_format: itemBarcode.trim() ? itemBarcodeFormat || null : null,
     });
     setSavingItem(false);
 
@@ -190,6 +200,8 @@ export default function HomeScreen() {
     setItemName('');
     setItemCategoryId(displayedCategories[0]?.id ?? '');
     setItemQty('1');
+    setItemBarcode('');
+    setItemBarcodeFormat('');
     await loadHouseholdData();
   };
 
@@ -301,6 +313,32 @@ export default function HomeScreen() {
                     style={inputStyle}
                   />
 
+                  <Text style={[styles.fieldLabel, { color: c.text }]}>Barcode (optional)</Text>
+                  <View style={styles.inputRow}>
+                    <TextInput
+                      value={itemBarcode}
+                      onChangeText={(value) => {
+                        setItemBarcode(value);
+                        setItemBarcodeFormat('');
+                      }}
+                      placeholder="UPC or EAN"
+                      placeholderTextColor={c.muted}
+                      autoCapitalize="characters"
+                      maxLength={100}
+                      style={[inputStyle, styles.flex]}
+                    />
+                    <Pressable
+                      onPress={() => setBarcodeScanVisible(true)}
+                      accessibilityRole="button"
+                      style={[styles.button, styles.scanButton, { backgroundColor: c.field, borderColor: c.border }]}
+                    >
+                      <Text style={{ color: c.text, fontWeight: '600' }}>Scan</Text>
+                    </Pressable>
+                  </View>
+                  {itemBarcodeFormat ? (
+                    <Text style={[styles.roomMeta, { color: c.muted }]}>Detected format: {itemBarcodeFormat}</Text>
+                  ) : null}
+
                   <Text style={[styles.fieldLabel, { color: c.text }]}>Category</Text>
                   {displayedCategories.length === 0 ? (
                     <Text style={[styles.roomMeta, { color: c.muted }]}>No categories are available.</Text>
@@ -364,6 +402,16 @@ export default function HomeScreen() {
           </ScrollView>
         </KeyboardAvoidingView>
       </SafeAreaView>
+      <BarcodeScannerModal
+        visible={barcodeScanVisible}
+        colors={{ ...c, background: c.field }}
+        onClose={() => setBarcodeScanVisible(false)}
+        onScanned={(value, format) => {
+          setItemBarcode(value);
+          setItemBarcodeFormat(format);
+          setBarcodeScanVisible(false);
+        }}
+      />
     </ThemedView>
   );
 }
@@ -413,6 +461,7 @@ const styles = StyleSheet.create({
   inputRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
   button: { borderRadius: 10, paddingHorizontal: 16, paddingVertical: 11, alignItems: 'center' },
+  scanButton: { borderWidth: 1 },
   fullButton: { alignSelf: 'stretch' },
   buttonText: { fontSize: 16, fontWeight: '600' },
   roomRow: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12 },
