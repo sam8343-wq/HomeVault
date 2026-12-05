@@ -27,10 +27,11 @@ export default function AppTabs() {
         <NativeTabs.Trigger.Label>Inventory</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="shippingbox" md="inventory_2" />
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="supabase-test">
+      <NativeTabs.Trigger name="settings">
         <NativeTabs.Trigger.Label>
-          Supabase Test
+          Settings
         </NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf="gear" md="settings" />
       </NativeTabs.Trigger>
     </NativeTabs>
   );
