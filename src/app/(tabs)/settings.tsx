@@ -1,8 +1,8 @@
 import type { UserAttributes } from '@supabase/supabase-js';
 import { useCameraPermissions } from 'expo-camera';
 import { useFocusEffect, useRouter } from 'expo-router';
-import Storage from 'expo-sqlite/kv-store';
-import { useCallback, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
   Appearance,
@@ -30,7 +30,7 @@ import { useAuth } from '@/providers/auth-provider';
 // Set this to your privacy policy link. The row stays hidden while it is empty.
 const PRIVACY_POLICY_URL = '';
 
-// The root layout reads this same key on startup (see the snippet for _layout.tsx).
+// Keep these keys stable so user preferences survive app updates.
 const THEME_KEY = 'theme-preference';
 const NOTIFICATIONS_KEY = 'notifications-enabled';
 
@@ -50,11 +50,6 @@ const FIELD_LABEL: Record<EditField, string> = {
   password: 'New password',
 };
 
-function readThemePreference(): ThemePreference {
-  const saved = Storage.getItemSync(THEME_KEY);
-  return saved === 'light' || saved === 'dark' ? saved : 'system';
-}
-
 export default function SettingsScreen() {
   const dark = useColorScheme() === 'dark';
   const c = dark ? darkColors : lightColors;
@@ -62,11 +57,34 @@ export default function SettingsScreen() {
   const { currentHousehold } = useAuth();
   const householdId = currentHousehold?.id;
 
-  const [theme, setTheme] = useState<ThemePreference>(readThemePreference);
-  const [notificationsOn, setNotificationsOn] = useState(
-    () => Storage.getItemSync(NOTIFICATIONS_KEY) === 'true'
-  );
+  const [theme, setTheme] = useState<ThemePreference>('system');
+  const [notificationsOn, setNotificationsOn] = useState(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+
+  useEffect(() => {
+    let active = true;
+
+    void Promise.all([
+      AsyncStorage.getItem(THEME_KEY),
+      AsyncStorage.getItem(NOTIFICATIONS_KEY),
+    ])
+      .then(([savedTheme, savedNotifications]) => {
+        if (!active) return;
+
+        const preference: ThemePreference =
+          savedTheme === 'light' || savedTheme === 'dark' ? savedTheme : 'system';
+        setTheme(preference);
+        setNotificationsOn(savedNotifications === 'true');
+        Appearance.setColorScheme(preference === 'system' ? 'auto' : preference);
+      })
+      .catch((error: unknown) => {
+        console.warn('Unable to load settings preferences.', error);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -98,8 +116,10 @@ export default function SettingsScreen() {
 
   const chooseTheme = (next: ThemePreference) => {
     setTheme(next);
-    Storage.setItemSync(THEME_KEY, next);
-    Appearance.setColorScheme(next === 'system' ? null : next);
+    void AsyncStorage.setItem(THEME_KEY, next).catch((error: unknown) => {
+      console.warn('Unable to save the theme preference.', error);
+    });
+    Appearance.setColorScheme(next === 'system' ? 'auto' : next);
   };
 
   const startEdit = (field: EditField) => {
@@ -163,7 +183,11 @@ export default function SettingsScreen() {
 
   const toggleNotifications = (value: boolean) => {
     setNotificationsOn(value);
-    Storage.setItemSync(NOTIFICATIONS_KEY, value ? 'true' : 'false');
+    void AsyncStorage.setItem(NOTIFICATIONS_KEY, value ? 'true' : 'false').catch(
+      (error: unknown) => {
+        console.warn('Unable to save the notifications preference.', error);
+      }
+    );
   };
 
   const cameraStatus = !cameraPermission
