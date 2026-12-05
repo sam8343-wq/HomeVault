@@ -14,6 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { HouseholdSwitcher } from '@/components/household-switcher';
+import { ItemDetailModal, type ItemSummary } from '@/components/item-detail-modal';
 import { fetchHouseholdInventory } from '@/lib/household-inventory';
 import { useAuth } from '@/providers/auth-provider';
 import { useFocusEffect } from 'expo-router';
@@ -58,6 +59,8 @@ export default function InventoryScreen() {
   const [category, setCategory] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>('name');
   const [ascending, setAscending] = useState(true);
+  const [selectedItem, setSelectedItem] = useState<ItemSummary | null>(null);
+  const [detailVisible, setDetailVisible] = useState(false);
 
   useFocusEffect(
   useCallback(() => {
@@ -123,6 +126,17 @@ export default function InventoryScreen() {
       setSortKey(key);
       setAscending(true);
     }
+  };
+  const openItem = (item: Item) => {
+  setSelectedItem({
+    id: item.id,
+    name: item.name,
+    quantity: item.quantity,
+    created_at: item.created_at,
+    category: relationName(item.category),
+    room: relationName(item.room),
+  });
+  setDetailVisible(true);
   };
 
   if (loading) {
@@ -194,7 +208,15 @@ export default function InventoryScreen() {
           </Text>
         }
         renderItem={({ item }) => (
-          <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
+          <Pressable
+            onPress={() => openItem(item)}
+            accessibilityRole="button"
+            accessibilityLabel={`View details for ${item.name}`}
+            style={({ pressed }) => [
+              styles.card,
+              { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.7 : 1 },
+          ]}
+          >
             <View style={styles.cardMain}>
               <Text style={[styles.itemName, { color: c.text }]}>{item.name}</Text>
               <Text style={[styles.itemMeta, { color: c.muted }]}>
@@ -202,8 +224,15 @@ export default function InventoryScreen() {
               </Text>
             </View>
             <Text style={[styles.qty, { color: c.text }]}>{item.quantity}</Text>
-          </View>
+          </Pressable>
         )}
+      />
+      <ItemDetailModal
+        key={selectedItem?.id}
+        item={selectedItem}
+        visible={detailVisible}
+        onClose={() => setDetailVisible(false)}
+        colors={c}
       />
     </SafeAreaView>
   );
