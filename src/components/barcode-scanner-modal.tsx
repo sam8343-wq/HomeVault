@@ -20,7 +20,17 @@ type Props = {
   onScanned: (value: string, format: string) => void;
 };
 
-const PRODUCT_BARCODE_TYPES: BarcodeType[] = ['ean13', 'ean8', 'upc_a', 'upc_e'];
+const PRODUCT_BARCODE_TYPES: BarcodeType[] = [
+  'ean13',
+  'ean8',
+  'upc_a',
+  'upc_e',
+  'itf14',
+  'code128',
+  'code39',
+  'code93',
+  'codabar',
+];
 
 export function BarcodeScannerModal({ visible, colors, onClose, onScanned }: Props) {
   const [permission, requestPermission] = useCameraPermissions();

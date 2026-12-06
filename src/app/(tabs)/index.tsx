@@ -1,7 +1,8 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -20,6 +21,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { deleteItemPhoto, uploadItemPhoto } from '@/lib/item-photos';
+import { findMatchingHouseholdCategory, lookupProductByBarcode } from '@/lib/product-catalog';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/providers/auth-provider';
 
@@ -33,6 +35,8 @@ type Category = {
   id: string;
   name: string;
 };
+
+type CatalogLookupStatus = 'idle' | 'loading' | 'found' | 'notFound' | 'unavailable' | 'unsupported';
 
 export default function HomeScreen() {
   const dark = useColorScheme() === 'dark';
@@ -59,6 +63,10 @@ export default function HomeScreen() {
   const [itemBarcode, setItemBarcode] = useState('');
   const [itemBarcodeFormat, setItemBarcodeFormat] = useState('');
   const [barcodeScanVisible, setBarcodeScanVisible] = useState(false);
+  const [catalogLookupStatus, setCatalogLookupStatus] = useState<CatalogLookupStatus>('idle');
+  const catalogLookupRequestId = useRef(0);
+  const itemNameEditCount = useRef(0);
+  const itemCategoryEditCount = useRef(0);
   const [itemPhotoUri, setItemPhotoUri] = useState<string | null>(null);
   const [savingItem, setSavingItem] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -124,6 +132,9 @@ export default function HomeScreen() {
   };
 
   const openRoom = (room: Room) => {
+    catalogLookupRequestId.current += 1;
+    itemNameEditCount.current = 0;
+    itemCategoryEditCount.current = 0;
     setActiveRoomId(room.id);
     setActiveRoomHouseholdId(householdId ?? null);
     setItemName('');
@@ -131,6 +142,7 @@ export default function HomeScreen() {
     setItemQty('1');
     setItemBarcode('');
     setItemBarcodeFormat('');
+    setCatalogLookupStatus('idle');
     setNotice(null);
     setError(null);
     setItemBarcode('');
@@ -140,13 +152,47 @@ export default function HomeScreen() {
   };
 
   const closeRoom = () => {
+    catalogLookupRequestId.current += 1;
     setMode('rooms');
     setActiveRoomId(null);
     setActiveRoomHouseholdId(null);
     setNotice(null);
     setError(null);
     setItemPhotoUri(null);
+    setCatalogLookupStatus('idle');
     void loadHouseholdData();
+  };
+
+  const handleBarcodeScanned = async (value: string, format: string) => {
+    const requestId = catalogLookupRequestId.current + 1;
+    catalogLookupRequestId.current = requestId;
+    const nameEditCountAtStart = itemNameEditCount.current;
+    const categoryEditCountAtStart = itemCategoryEditCount.current;
+    const canPrefillName = nameEditCountAtStart === 0 && !itemName.trim();
+
+    setItemBarcode(value);
+    setItemBarcodeFormat(format);
+    setBarcodeScanVisible(false);
+    setCatalogLookupStatus('loading');
+
+    const result = await lookupProductByBarcode(value, format);
+    if (catalogLookupRequestId.current !== requestId) return;
+
+    if (result.kind !== 'found') {
+      setCatalogLookupStatus(result.kind === 'notFound' ? 'notFound' : result.kind);
+      return;
+    }
+
+    if (canPrefillName && itemNameEditCount.current === nameEditCountAtStart && result.name) {
+      setItemName(result.name);
+    }
+
+    if (itemCategoryEditCount.current === categoryEditCountAtStart && categoryEditCountAtStart === 0) {
+      const matchingCategory = findMatchingHouseholdCategory(result.categories, displayedCategories);
+      if (matchingCategory) setItemCategoryId(matchingCategory.id);
+    }
+
+    setCatalogLookupStatus('found');
   };
 
   const addItem = async () => {
@@ -161,6 +207,8 @@ export default function HomeScreen() {
       setError('Quantity must be a whole number of zero or more.');
       return;
     }
+    catalogLookupRequestId.current += 1;
+    setCatalogLookupStatus('idle');
     setSavingItem(true);
     setError(null);
      let photoPath: string | null = null;
@@ -202,6 +250,9 @@ export default function HomeScreen() {
     setItemQty('1');
     setItemBarcode('');
     setItemBarcodeFormat('');
+    itemNameEditCount.current = 0;
+    itemCategoryEditCount.current = 0;
+    setCatalogLookupStatus('idle');
     await loadHouseholdData();
   };
 
@@ -306,7 +357,10 @@ export default function HomeScreen() {
 
                   <TextInput
                     value={itemName}
-                    onChangeText={setItemName}
+                    onChangeText={(value) => {
+                      itemNameEditCount.current += 1;
+                      setItemName(value);
+                    }}
                     placeholder="Item name"
                     placeholderTextColor={c.muted}
                     maxLength={200}
@@ -318,6 +372,8 @@ export default function HomeScreen() {
                     <TextInput
                       value={itemBarcode}
                       onChangeText={(value) => {
+                        catalogLookupRequestId.current += 1;
+                        setCatalogLookupStatus('idle');
                         setItemBarcode(value);
                         setItemBarcodeFormat('');
                       }}
@@ -338,6 +394,29 @@ export default function HomeScreen() {
                   {itemBarcodeFormat ? (
                     <Text style={[styles.roomMeta, { color: c.muted }]}>Detected format: {itemBarcodeFormat}</Text>
                   ) : null}
+                  {catalogLookupStatus !== 'idle' ? (
+                    <View>
+                      <Text style={[styles.roomMeta, { color: c.muted }]}>
+                        {catalogLookupStatus === 'loading'
+                          ? 'Looking up product details…'
+                          : catalogLookupStatus === 'found'
+                            ? 'Product found. Review and edit the suggested details.'
+                            : catalogLookupStatus === 'notFound'
+                              ? 'No catalog match. Enter the item details manually.'
+                              : catalogLookupStatus === 'unsupported'
+                                ? 'This barcode format is not supported for lookup. Enter the item details manually.'
+                                : 'Catalog lookup is unavailable. Your barcode is saved; enter the item details manually.'}
+                      </Text>
+                      {catalogLookupStatus === 'found' ? (
+                        <Pressable
+                          onPress={() => void Linking.openURL('https://world.openfoodfacts.org').catch(() => {})}
+                          accessibilityRole="link"
+                        >
+                          <Text style={[styles.roomMeta, { color: c.accent }]}>Product data from Open Food Facts</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  ) : null}
 
                   <Text style={[styles.fieldLabel, { color: c.text }]}>Category</Text>
                   {displayedCategories.length === 0 ? (
@@ -349,7 +428,10 @@ export default function HomeScreen() {
                         return (
                           <Pressable
                             key={category.id}
-                            onPress={() => setItemCategoryId(category.id)}
+                            onPress={() => {
+                              itemCategoryEditCount.current += 1;
+                              setItemCategoryId(category.id);
+                            }}
                             accessibilityRole="button"
                             accessibilityState={{ selected }}
                             style={[
@@ -406,11 +488,7 @@ export default function HomeScreen() {
         visible={barcodeScanVisible}
         colors={{ ...c, background: c.field }}
         onClose={() => setBarcodeScanVisible(false)}
-        onScanned={(value, format) => {
-          setItemBarcode(value);
-          setItemBarcodeFormat(format);
-          setBarcodeScanVisible(false);
-        }}
+        onScanned={handleBarcodeScanned}
       />
     </ThemedView>
   );
