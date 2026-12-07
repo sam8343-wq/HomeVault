@@ -14,6 +14,7 @@ export default function AppTabs() {
       indicatorColor={colors.backgroundElement}
       labelStyle={{ selected: { color: colors.text } }}
     >
+
       <NativeTabs.Trigger name="index">
         <NativeTabs.Trigger.Label>
           Home
@@ -23,10 +24,19 @@ export default function AppTabs() {
           renderingMode="template"
         />
       </NativeTabs.Trigger>
+
       <NativeTabs.Trigger name="inventory">
         <NativeTabs.Trigger.Label>Inventory</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="shippingbox" md="inventory_2" />
       </NativeTabs.Trigger>
+
+      <NativeTabs.Trigger name="household">
+        <NativeTabs.Trigger.Label>
+          Household
+        </NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf="house" md="house" />
+      </NativeTabs.Trigger>
+
       <NativeTabs.Trigger name="settings">
         <NativeTabs.Trigger.Label>
           Settings
