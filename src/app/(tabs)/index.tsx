@@ -1,7 +1,8 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -13,12 +14,14 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { BarcodeScannerModal } from '@/components/barcode-scanner-modal';
 import { HouseholdSwitcher } from '@/components/household-switcher';
 import { ItemPhotoField } from '@/components/item-photo-field';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { deleteItemPhoto, uploadItemPhoto } from '@/lib/item-photos';
+import { findMatchingHouseholdCategory, lookupProductByBarcode } from '@/lib/product-catalog';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/providers/auth-provider';
 
@@ -32,6 +35,8 @@ type Category = {
   id: string;
   name: string;
 };
+
+type CatalogLookupStatus = 'idle' | 'loading' | 'found' | 'notFound' | 'unavailable' | 'unsupported';
 
 export default function HomeScreen() {
   const dark = useColorScheme() === 'dark';
@@ -55,6 +60,13 @@ export default function HomeScreen() {
   const [itemName, setItemName] = useState('');
   const [itemCategoryId, setItemCategoryId] = useState('');
   const [itemQty, setItemQty] = useState('1');
+  const [itemBarcode, setItemBarcode] = useState('');
+  const [itemBarcodeFormat, setItemBarcodeFormat] = useState('');
+  const [barcodeScanVisible, setBarcodeScanVisible] = useState(false);
+  const [catalogLookupStatus, setCatalogLookupStatus] = useState<CatalogLookupStatus>('idle');
+  const catalogLookupRequestId = useRef(0);
+  const itemNameEditCount = useRef(0);
+  const itemCategoryEditCount = useRef(0);
   const [itemPhotoUri, setItemPhotoUri] = useState<string | null>(null);
   const [savingItem, setSavingItem] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -120,25 +132,67 @@ export default function HomeScreen() {
   };
 
   const openRoom = (room: Room) => {
+    catalogLookupRequestId.current += 1;
+    itemNameEditCount.current = 0;
+    itemCategoryEditCount.current = 0;
     setActiveRoomId(room.id);
     setActiveRoomHouseholdId(householdId ?? null);
     setItemName('');
     setItemCategoryId(displayedCategories[0]?.id ?? '');
     setItemQty('1');
+    setItemBarcode('');
+    setItemBarcodeFormat('');
+    setCatalogLookupStatus('idle');
     setNotice(null);
     setError(null);
+    setItemBarcode('');
+    setItemBarcodeFormat('');
     setItemPhotoUri(null);
     setMode('addItem');
   };
 
   const closeRoom = () => {
+    catalogLookupRequestId.current += 1;
     setMode('rooms');
     setActiveRoomId(null);
     setActiveRoomHouseholdId(null);
     setNotice(null);
     setError(null);
     setItemPhotoUri(null);
+    setCatalogLookupStatus('idle');
     void loadHouseholdData();
+  };
+
+  const handleBarcodeScanned = async (value: string, format: string) => {
+    const requestId = catalogLookupRequestId.current + 1;
+    catalogLookupRequestId.current = requestId;
+    const nameEditCountAtStart = itemNameEditCount.current;
+    const categoryEditCountAtStart = itemCategoryEditCount.current;
+    const canPrefillName = nameEditCountAtStart === 0 && !itemName.trim();
+
+    setItemBarcode(value);
+    setItemBarcodeFormat(format);
+    setBarcodeScanVisible(false);
+    setCatalogLookupStatus('loading');
+
+    const result = await lookupProductByBarcode(value, format);
+    if (catalogLookupRequestId.current !== requestId) return;
+
+    if (result.kind !== 'found') {
+      setCatalogLookupStatus(result.kind === 'notFound' ? 'notFound' : result.kind);
+      return;
+    }
+
+    if (canPrefillName && itemNameEditCount.current === nameEditCountAtStart && result.name) {
+      setItemName(result.name);
+    }
+
+    if (itemCategoryEditCount.current === categoryEditCountAtStart && categoryEditCountAtStart === 0) {
+      const matchingCategory = findMatchingHouseholdCategory(result.categories, displayedCategories);
+      if (matchingCategory) setItemCategoryId(matchingCategory.id);
+    }
+
+    setCatalogLookupStatus('found');
   };
 
   const addItem = async () => {
@@ -153,6 +207,8 @@ export default function HomeScreen() {
       setError('Quantity must be a whole number of zero or more.');
       return;
     }
+    catalogLookupRequestId.current += 1;
+    setCatalogLookupStatus('idle');
     setSavingItem(true);
     setError(null);
      let photoPath: string | null = null;
@@ -177,6 +233,8 @@ export default function HomeScreen() {
       room_id: activeRoom.id,
       household_id: householdId,
       photo_path: photoPath,
+      barcode_value: itemBarcode.trim() || null,
+      barcode_format: itemBarcode.trim() ? itemBarcodeFormat || null : null,
     });
     setSavingItem(false);
 
@@ -190,6 +248,11 @@ export default function HomeScreen() {
     setItemName('');
     setItemCategoryId(displayedCategories[0]?.id ?? '');
     setItemQty('1');
+    setItemBarcode('');
+    setItemBarcodeFormat('');
+    itemNameEditCount.current = 0;
+    itemCategoryEditCount.current = 0;
+    setCatalogLookupStatus('idle');
     await loadHouseholdData();
   };
 
@@ -294,12 +357,66 @@ export default function HomeScreen() {
 
                   <TextInput
                     value={itemName}
-                    onChangeText={setItemName}
+                    onChangeText={(value) => {
+                      itemNameEditCount.current += 1;
+                      setItemName(value);
+                    }}
                     placeholder="Item name"
                     placeholderTextColor={c.muted}
                     maxLength={200}
                     style={inputStyle}
                   />
+
+                  <Text style={[styles.fieldLabel, { color: c.text }]}>Barcode (optional)</Text>
+                  <View style={styles.inputRow}>
+                    <TextInput
+                      value={itemBarcode}
+                      onChangeText={(value) => {
+                        catalogLookupRequestId.current += 1;
+                        setCatalogLookupStatus('idle');
+                        setItemBarcode(value);
+                        setItemBarcodeFormat('');
+                      }}
+                      placeholder="UPC or EAN"
+                      placeholderTextColor={c.muted}
+                      autoCapitalize="characters"
+                      maxLength={100}
+                      style={[inputStyle, styles.flex]}
+                    />
+                    <Pressable
+                      onPress={() => setBarcodeScanVisible(true)}
+                      accessibilityRole="button"
+                      style={[styles.button, styles.scanButton, { backgroundColor: c.field, borderColor: c.border }]}
+                    >
+                      <Text style={{ color: c.text, fontWeight: '600' }}>Scan</Text>
+                    </Pressable>
+                  </View>
+                  {itemBarcodeFormat ? (
+                    <Text style={[styles.roomMeta, { color: c.muted }]}>Detected format: {itemBarcodeFormat}</Text>
+                  ) : null}
+                  {catalogLookupStatus !== 'idle' ? (
+                    <View>
+                      <Text style={[styles.roomMeta, { color: c.muted }]}>
+                        {catalogLookupStatus === 'loading'
+                          ? 'Looking up product details…'
+                          : catalogLookupStatus === 'found'
+                            ? 'Product found. Review and edit the suggested details.'
+                            : catalogLookupStatus === 'notFound'
+                              ? 'No catalog match. Enter the item details manually.'
+                              : catalogLookupStatus === 'unsupported'
+                                ? 'This barcode format is not supported for lookup. Enter the item details manually.'
+                                : 'Catalog lookup is unavailable. Your barcode is saved; enter the item details manually.'}
+                      </Text>
+                      {catalogLookupStatus === 'found' ? (
+                        <Pressable
+                          onPress={() => void Linking.openURL('https://world.openfoodfacts.org').catch(() => {})}
+                          accessibilityRole="link"
+                        >
+                          <Text style={[styles.roomMeta, { color: c.accent }]}>Product data from Open Food Facts</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  ) : null}
 
                   <Text style={[styles.fieldLabel, { color: c.text }]}>Category</Text>
                   {displayedCategories.length === 0 ? (
@@ -311,7 +428,10 @@ export default function HomeScreen() {
                         return (
                           <Pressable
                             key={category.id}
-                            onPress={() => setItemCategoryId(category.id)}
+                            onPress={() => {
+                              itemCategoryEditCount.current += 1;
+                              setItemCategoryId(category.id);
+                            }}
                             accessibilityRole="button"
                             accessibilityState={{ selected }}
                             style={[
@@ -364,6 +484,12 @@ export default function HomeScreen() {
           </ScrollView>
         </KeyboardAvoidingView>
       </SafeAreaView>
+      <BarcodeScannerModal
+        visible={barcodeScanVisible}
+        colors={{ ...c, background: c.field }}
+        onClose={() => setBarcodeScanVisible(false)}
+        onScanned={handleBarcodeScanned}
+      />
     </ThemedView>
   );
 }
@@ -413,6 +539,7 @@ const styles = StyleSheet.create({
   inputRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
   button: { borderRadius: 10, paddingHorizontal: 16, paddingVertical: 11, alignItems: 'center' },
+  scanButton: { borderWidth: 1 },
   fullButton: { alignSelf: 'stretch' },
   buttonText: { fontSize: 16, fontWeight: '600' },
   roomRow: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12 },

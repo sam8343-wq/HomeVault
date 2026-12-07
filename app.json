@@ -27,7 +27,8 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow $(PRODUCT_NAME) to take photos of your inventory items."
+          "cameraPermission": "Allow $(PRODUCT_NAME) to photograph items and scan barcodes and receipts.",
+          "barcodeScannerEnabled": true
         }
       ],
       "expo-router",
