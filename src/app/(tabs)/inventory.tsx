@@ -263,6 +263,11 @@ export default function InventoryScreen() {
         item={selectedItem}
         visible={detailVisible}
         onClose={() => setDetailVisible(false)}
+        onDeleted={(deletedId) => {
+          setItems((current) => current.filter((entry) => entry.id !== deletedId));
+          setDetailVisible(false);
+          setSelectedItem(null);
+        }}
         colors={c}
       />
     </SafeAreaView>

@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView } from 'expo-camera';
 
+import { deleteItem } from '@/lib/household-inventory';
 import {
   getItemAttachmentUrl,
   listItemAttachments,
@@ -37,6 +38,8 @@ type Props = {
   visible: boolean;
   onClose: () => void;
   colors: Colors;
+  /** Called after the item has been permanently deleted, so the list can refresh. */
+  onDeleted?: (itemId: string) => void;
 };
 
 type ItemRow = Record<string, unknown> & {
@@ -45,8 +48,10 @@ type ItemRow = Record<string, unknown> & {
   photo_path?: string | null;
 };
 
-export function ItemDetailModal({ item, visible, onClose, colors }: Props) {
+export function ItemDetailModal({ item, visible, onClose, colors, onDeleted }: Props) {
   const itemId = item?.id;
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [row, setRow] = useState<ItemRow | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [photoFailed, setPhotoFailed] = useState(false);
@@ -86,6 +91,7 @@ export function ItemDetailModal({ item, visible, onClose, colors }: Props) {
       }
 
       setLoadError(null);
+      setDeleteError(null);
       setRow(data);
       setPhotoFailed(false);
       if (data.photo_path) {
@@ -203,6 +209,34 @@ export function ItemDetailModal({ item, visible, onClose, colors }: Props) {
         text: openError instanceof Error ? `Could not open the attachment: ${openError.message}` : 'Could not open the attachment.',
       });
     }
+  };
+
+  const performDelete = async () => {
+    if (!itemId || !householdId || deleteBusy) return;
+    setDeleteBusy(true);
+    setDeleteError(null);
+    const { error: delError } = await deleteItem(itemId, householdId);
+    setDeleteBusy(false);
+    if (delError) {
+      setDeleteError(delError);
+      return;
+    }
+    onDeleted?.(itemId);
+    onClose();
+  };
+
+  const confirmDelete = () => {
+    if (!itemId || !householdId || deleteBusy) return;
+    const name = item?.name ?? 'this item';
+    const message = `Delete "${name}"? This also removes its photo and receipts and cannot be undone.`;
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(message)) void performDelete();
+      return;
+    }
+    Alert.alert('Delete item', message, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => void performDelete() },
+    ]);
   };
 
   const rows: { label: string; value: string }[] = item
@@ -324,6 +358,23 @@ export function ItemDetailModal({ item, visible, onClose, colors }: Props) {
                 </Text>
               ) : null}
             </View>
+
+            <Pressable
+              onPress={confirmDelete}
+              disabled={deleteBusy || !detail}
+              accessibilityRole="button"
+              accessibilityLabel="Delete item"
+              style={[styles.deleteButton, { borderColor: colors.error, opacity: deleteBusy || !detail ? 0.5 : 1 }]}
+            >
+              {deleteBusy ? (
+                <ActivityIndicator color={colors.error} />
+              ) : (
+                <Text style={[styles.deleteButtonText, { color: colors.error }]}>Delete item</Text>
+              )}
+            </Pressable>
+            {deleteError ? (
+              <Text style={[styles.deleteErrorText, { color: colors.error }]}>Could not delete: {deleteError}</Text>
+            ) : null}
           </ScrollView>
         </SafeAreaView>
       </SafeAreaProvider>
@@ -414,4 +465,14 @@ const styles = StyleSheet.create({
   attachmentMessage: { fontSize: 13 },
   actionButton: { borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9, alignItems: 'center' },
   actionButtonText: { color: '#ffffff', fontWeight: '600' },
+  deleteButton: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+  },
+  deleteButtonText: { fontSize: 16, fontWeight: '700' },
+  deleteErrorText: { fontSize: 13, textAlign: 'center' },
 });
