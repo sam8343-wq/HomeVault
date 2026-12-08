@@ -168,17 +168,24 @@ export default function HomeScreen() {
     catalogLookupRequestId.current = requestId;
     const nameEditCountAtStart = itemNameEditCount.current;
     const categoryEditCountAtStart = itemCategoryEditCount.current;
+    const canAutoSelectCategory = categoryEditCountAtStart === 0;
+    const fallbackCategoryId =
+      displayedCategories.find((category) => category.name.trim().toLowerCase() === 'other')?.id ?? '';
     const canPrefillName = nameEditCountAtStart === 0 && !itemName.trim();
 
     setItemBarcode(value);
     setItemBarcodeFormat(format);
     setBarcodeScanVisible(false);
     setCatalogLookupStatus('loading');
+    if (canAutoSelectCategory) setItemCategoryId('');
 
     const result = await lookupProductByBarcode(value, format);
     if (catalogLookupRequestId.current !== requestId) return;
 
     if (result.kind !== 'found') {
+      if (canAutoSelectCategory && itemCategoryEditCount.current === categoryEditCountAtStart) {
+        setItemCategoryId(fallbackCategoryId);
+      }
       setCatalogLookupStatus(result.kind === 'notFound' ? 'notFound' : result.kind);
       return;
     }
@@ -187,9 +194,9 @@ export default function HomeScreen() {
       setItemName(result.name);
     }
 
-    if (itemCategoryEditCount.current === categoryEditCountAtStart && categoryEditCountAtStart === 0) {
+    if (canAutoSelectCategory && itemCategoryEditCount.current === categoryEditCountAtStart) {
       const matchingCategory = findMatchingHouseholdCategory(result.categories, displayedCategories);
-      if (matchingCategory) setItemCategoryId(matchingCategory.id);
+      setItemCategoryId(matchingCategory?.id ?? fallbackCategoryId);
     }
 
     setCatalogLookupStatus('found');
