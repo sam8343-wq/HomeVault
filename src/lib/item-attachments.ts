@@ -1,4 +1,6 @@
+import { Platform } from 'react-native';
 import { supabase } from '@/lib/supabase';
+import { File } from 'expo-file-system';
 
 const BUCKET = 'item-attachments';
 
@@ -27,8 +29,13 @@ export async function uploadItemAttachment({
   fileName,
   contentType,
 }: AttachmentUpload): Promise<ItemAttachment> {
-  const response = await fetch(uri);
-  const body = await response.arrayBuffer();
+  // Read the local file as bytes. On web a blob: URL reads fine via fetch, but on
+  // native (Android especially) fetch(uri).arrayBuffer() yields an empty buffer and
+  // uploads a 0-byte file, so read through expo-file-system instead.
+  const body =
+    Platform.OS === 'web'
+      ? await (await fetch(uri)).arrayBuffer()
+      : await new File(uri).arrayBuffer();
   const extension = contentType === 'application/pdf' ? 'pdf' : 'jpg';
   const storagePath = `${householdId}/${itemId}/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${extension}`;
 
